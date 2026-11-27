@@ -1,0 +1,12 @@
+{
+  "name": "ui-e2e",
+  "private": true,
+  "description": "UI end-to-end run and demo seed (Playwright, system Chrome). See run.js header.",
+  "scripts": {
+    "e2e": "node run.js",
+    "demo": "node run.js --demo"
+  },
+  "dependencies": {
+    "playwright-core": "^1.65.1"
+  }
+}

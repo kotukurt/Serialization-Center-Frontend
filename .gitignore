@@ -1,0 +1,18 @@
+# dependencies and build output
+node_modules/
+dist/
+coverage/
+
+# environment files (VITE_* values are per deployment)
+.env
+.env.*
+!.env.example
+
+# logs and local test output
+*.log
+shipment-test-output.txt
+e2e-ui/out/
+
+# editors / OS
+.DS_Store
+.idea/
