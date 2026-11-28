@@ -10,6 +10,7 @@
 //
 //   npm install                      (once, in zero-touch-frontend/e2e-ui)
 //   node run.js                      E2E check on DB serialization_e2e, backend :3002 (Vite :5173 must run)
+//   E2E_PRINTER=127.0.0.1:9100       (demo) after seeding, also send every label to that ZPL printer
 //   node run.js --demo               demo seed: DB serialization_demo, tenant kestrel-cmo, backend :3010,
 //                                    virtual line :9393, extra Vite on :5174; stays running for recording
 //
@@ -29,9 +30,11 @@ const PORT = Number(process.env.E2E_PORT || (DEMO ? 3010 : 3002));
 const VL_PORT = Number(process.env.E2E_VL_PORT || (DEMO ? 9393 : 9292));
 const TENANT = process.env.E2E_TENANT || (DEMO ? 'kestrel-cmo' : 'e2e-cmo');
 const KEEP = DEMO || process.env.E2E_KEEP === '1';
-const DEMO_UI_PORT = 5174;
+const DEMO_UI_PORT = Number(process.env.E2E_UI_PORT || 5174);
+// The demo drives its own Vite (tenant header from VITE_TENANT_ID); the E2E check uses the dev Vite on :5173.
+const UI = DEMO ? `http://localhost:${DEMO_UI_PORT}` : 'http://localhost:5173';
 const API = `http://localhost:${PORT}/api`;
-const OUT = path.join(__dirname, 'out', DEMO ? 'demo' : 'e2e');
+const OUT = path.join(__dirname, 'out', process.env.E2E_OUT_NAME || (DEMO ? 'demo' : 'e2e'));
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
 const PW = process.env.E2E_PASSWORD || (DEMO ? 'Demo!Kestrel#2026' : 'E2e!Start#2026xy');
@@ -69,8 +72,16 @@ const pick = async (page, label, startsWith, opts = { exact: true }) => {
   await sel.selectOption({ label: t });
 };
 const sign = async (page, reason, password = PW) => {
-  await page.getByLabel('Your password').fill(password);
-  await page.getByLabel('Reason', { exact: true }).fill(reason);
+  const pw = page.getByLabel('Your password');
+  const rs = page.getByLabel('Reason', { exact: true });
+  await pw.waitFor();
+  // The dialog can re-render right after it opens; re-type until both values stick.
+  for (let t = 0; t < 5; t += 1) {
+    if ((await pw.inputValue()) !== password) await pw.fill(password);
+    if ((await rs.inputValue()) !== reason) await rs.fill(reason);
+    await page.waitForTimeout(200);
+    if ((await pw.inputValue()) === password && (await rs.inputValue()) === reason) break;
+  }
   await page.getByRole('button', { name: 'Sign', exact: true }).click();
 };
 const alertText = async (page) => ((await page.getByRole('alert').count()) ? (await page.getByRole('alert').first().textContent()) : '');
@@ -98,14 +109,14 @@ async function newPage(browser, name) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, acceptDownloads: true });
   const page = await ctx.newPage();
   allPages.push([name, page]);
-  await page.route('**/api/**', (r) => r.continue({ url: r.request().url().replace('http://localhost:5173/api', API), headers: { ...r.request().headers(), 'x-tenant-id': TENANT } }));
+  if (!DEMO) await page.route('**/api/**', (r) => r.continue({ url: r.request().url().replace('http://localhost:5173/api', API), headers: { ...r.request().headers(), 'x-tenant-id': TENANT } }));
   page.on('response', (r) => { if (r.url().includes('/api/') && r.status() >= 500) http5xx.push(`${name}@${current}: ${r.status()} ${r.request().method()} ${r.url().replace(/^.*\/api/, '')}`); });
   page.on('pageerror', (e) => http5xx.push(`${name}@${current}: JS ${e.message.slice(0, 150)}`));
   page.on('dialog', (d) => d.accept());
   return page;
 }
 async function login(page, user, password = PW) {
-  await page.goto('http://localhost:5173/login');
+  await page.goto(`${UI}/login`);
   await page.getByPlaceholder('User').fill(user);
   await page.getByPlaceholder('Password').fill(password);
   await page.getByRole('button', { name: /log ?in|sign ?in/i }).click();
@@ -119,7 +130,7 @@ async function changePassword(page, oldPw) {
   await page.getByRole('button', { name: 'Update Password' }).click();
   await page.waitForURL((u) => !/change-password|login/.test(u.pathname), { timeout: 15000 }).catch(async () => { await login(page, await page.evaluate(() => '')); });
 }
-const go = async (page, p) => { await page.goto(`http://localhost:5173${p}`); await page.waitForLoadState('networkidle').catch(() => {}); };
+const go = async (page, p) => { await page.goto(`${UI}${p}`); await page.waitForLoadState('networkidle').catch(() => {}); };
 
 async function step(id, title, page, fn) {
   current = id;
@@ -128,7 +139,7 @@ async function step(id, title, page, fn) {
 }
 
 (async () => {
-  let backend; let vl; let browser; let db;
+  let backend; let vl; let browser; let db; let vite; let startVl;
   try {
     await freshDb();
     backend = startBackend();
@@ -136,6 +147,16 @@ async function step(id, title, page, fn) {
     db = await connect(DB_NAME);
     const one = async (sql, p = []) => (await db.query(sql, p)).rows[0];
     const all = async (sql, p = []) => (await db.query(sql, p)).rows;
+    if (DEMO) {
+      // A UI for the demo tenant: same code, tenant header from VITE_TENANT_ID, proxied to the demo backend.
+      const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+      vite = spawn(npx, ['vite', '--port', String(DEMO_UI_PORT), '--strictPort'], {
+        cwd: FE, shell: process.platform === 'win32', stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, VITE_TENANT_ID: TENANT, VITE_PROXY_TARGET: `http://localhost:${PORT}`, VITE_PORT: String(DEMO_UI_PORT) },
+      });
+      vite.stdout.on('data', (d) => fs.appendFileSync(path.join(OUT, 'vite.log'), d)); vite.stderr.on('data', (d) => fs.appendFileSync(path.join(OUT, 'vite.log'), d));
+      for (let i = 0; i < 60; i += 1) { try { if ((await fetch(`${UI}/login`)).ok) break; } catch { /* starting */ } await sleep(1000); }
+    }
     browser = await chromium.launch({ channel: 'chrome', headless: process.env.E2E_HEADED !== '1' });
 
     // ---------------------------------------------------------------- onboarding
@@ -148,7 +169,7 @@ async function step(id, title, page, fn) {
       });
     }
     await step('E01', 'System owner first login is forced to change the seeded password', owner, async () => {
-      await owner.goto('http://localhost:5173/login');
+      await owner.goto(`${UI}/login`);
       await owner.getByPlaceholder('User').fill('admin');
       await owner.getByPlaceholder('Password').fill('admin123');
       await owner.getByRole('button', { name: /log ?in|sign ?in/i }).click();
@@ -179,7 +200,7 @@ async function step(id, title, page, fn) {
     await step('E03', 'Each user logs in with the temporary password and must set a new one', null, async () => {
       for (const [u] of people) {
         const p = await newPage(browser, u);
-        await p.goto('http://localhost:5173/login');
+        await p.goto(`${UI}/login`);
         await p.getByPlaceholder('User').fill(u);
         await p.getByPlaceholder('Password').fill(TEMP);
         await p.getByRole('button', { name: /log ?in|sign ?in/i }).click();
@@ -248,11 +269,15 @@ async function step(id, title, page, fn) {
       await shot(admin, 'E05-key-shown-once');
       await admin.getByRole('button', { name: 'Done' }).click();
       // The line device is "installed" with the key (test instrument: virtual printer + camera).
-      vl = spawn(process.execPath, [`${BE}/scripts/virtual-devices/virtual-line.js`], {
-        env: { ...process.env, VL_PORT: String(VL_PORT), VL_API: API, VL_DEVICE_ID: prn.id, VL_DEVICE_KEY: key, VL_CAPTURE: path.join(OUT, 'vl-capture'), VL_FAULTS: process.env.E2E_FAULTS || '' },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      vl.stdout.on('data', (d) => fs.appendFileSync(path.join(OUT, 'virtual-line.log'), d)); vl.stderr.on('data', (d) => fs.appendFileSync(path.join(OUT, 'virtual-line.log'), d));
+      // Seeding never forwards to a real printer; E2E_PRINTER (host:port) is switched on once the demo is ready.
+      startVl = (forward) => {
+        vl = spawn(process.execPath, [`${BE}/scripts/virtual-devices/virtual-line.js`], {
+          env: { ...process.env, VL_PORT: String(VL_PORT), VL_API: API, VL_DEVICE_ID: prn.id, VL_DEVICE_KEY: key, VL_CAPTURE: path.join(OUT, 'vl-capture'), VL_FAULTS: process.env.E2E_FAULTS || '', VL_FORWARD: forward || '' },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        vl.stdout.on('data', (d) => fs.appendFileSync(path.join(OUT, 'virtual-line.log'), d)); vl.stderr.on('data', (d) => fs.appendFileSync(path.join(OUT, 'virtual-line.log'), d));
+      };
+      startVl('');
       return `site GLN ${gln(CMO_PREFIX, 7)}, LINE-1, printer ${JSON.stringify(prn.connection_config)}, key …${key.slice(-4)} (shown once)`;
     });
 
@@ -771,16 +796,14 @@ async function step(id, title, page, fn) {
     if (db) await db.end();
     if (browser) await browser.close();
     const ok = results.length && pass === results.length && !http5xx.length;
-    if (!KEEP || !ok) { if (vl) vl.kill(); if (backend) backend.kill(); process.exit(ok ? 0 : 1); }
+    if (!KEEP || !ok) { if (vite) vite.kill(); if (vl) vl.kill(); if (backend) backend.kill(); process.exit(ok ? 0 : 1); }
     if (DEMO) {
-      // A UI for the demo tenant: same code, tenant header kestrel-cmo, proxied to the demo backend.
-      const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-      const vite = spawn(npx, ['vite', '--port', String(DEMO_UI_PORT), '--strictPort'], {
-        cwd: FE, shell: process.platform === 'win32', stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, VITE_TENANT_ID: TENANT, VITE_PROXY_TARGET: `http://localhost:${PORT}`, VITE_PORT: String(DEMO_UI_PORT) },
-      });
       try { execFileSync(process.execPath, [path.join(__dirname, 'scan-sheet.js')], { env: { ...process.env, E2E_TENANT: TENANT, E2E_DB: DB_NAME }, stdio: 'ignore' }); } catch { /* sheet is a convenience */ }
-      vite.stdout.on('data', (d) => fs.appendFileSync(path.join(OUT, 'vite.log'), d)); vite.stderr.on('data', (d) => fs.appendFileSync(path.join(OUT, 'vite.log'), d));
+      if (process.env.E2E_PRINTER && startVl) {
+        // From here on every label the line prints is also sent to the desktop ZPL printer (and to paper).
+        vl.kill(); await sleep(1000); startVl(process.env.E2E_PRINTER);
+        console.log(`Labels are also forwarded to the ZPL printer at ${process.env.E2E_PRINTER}.`);
+      }
       console.log(`
 Demo ready (fictional data). Open http://localhost:${DEMO_UI_PORT} — tenant ${TENANT}, password for every user: ${PW}
   ${people.map((p) => `${p[0]} (${p[2]})`).join('\n  ')}
@@ -792,7 +815,7 @@ Clips:
   5 Shipping ................ ${people[2][0]}: Shipments > SALE to Keystone, scan the WO-${TAG}-003 pallet, TI/TS, Ship, EPCIS XML + PDF
 Scan sheet (codes to paste for clips 3 and 5): ${path.join(OUT, 'scan-sheet.md')}
 Backend :${PORT} (log ${path.join(OUT, 'backend.log')}), virtual line :${VL_PORT}. Ctrl+C stops everything.`);
-      process.on('SIGINT', () => { vite.kill(); vl?.kill(); backend?.kill(); process.exit(0); });
+      process.on('SIGINT', () => { vite?.kill(); vl?.kill(); backend?.kill(); process.exit(0); });
     } else console.log(`kept running: backend :${PORT} (pid ${backend?.pid}), virtual line :${VL_PORT} (pid ${vl?.pid})`);
   }
 })();

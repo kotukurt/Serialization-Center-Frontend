@@ -6,6 +6,7 @@ import {
 } from '../../api/shipping';
 import { useNotifications } from '../../app/providers/NotificationProvider';
 import { ErrorLine, Field, StatusBadge, cardCls, errorText, fmtTime, useProductionRole, useReasonPrompt, useSignature } from '../production/productionUi';
+import { gs1ScanKeyDown } from '../../shared/scan/gs1Scan';
 
 const CANCEL_CODES = ['ORDER_WITHDRAWN', 'PICKING_ERROR', 'PARTNER_NOT_READY', 'OTHER'];
 
@@ -86,7 +87,7 @@ export function ShipmentDetailPage() {
         {canPick && s.status === 'PICKING' && (
           <div className="grid md:grid-cols-[1fr_auto] gap-2 items-end">
             <Field label="Scanned codes of top-level containers (one per line)">
-              <textarea aria-label="Scanned containers" className="mt-1 w-full border rounded p-2 font-mono text-xs" rows={3} value={codes} onChange={(e) => setCodes(e.target.value)} />
+              <textarea aria-label="Scanned containers" className="mt-1 w-full border rounded p-2 font-mono text-xs" rows={3} value={codes} onChange={(e) => setCodes(e.target.value)} onKeyDown={gs1ScanKeyDown(setCodes)} />
             </Field>
             <button className="btn btn-secondary" disabled={!codes.trim() || busy} onClick={() => pick.mutate()}>Pick</button>
           </div>

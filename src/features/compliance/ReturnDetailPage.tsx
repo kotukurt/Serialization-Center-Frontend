@@ -6,6 +6,7 @@ import {
 } from '../../api/compliance';
 import { useNotifications } from '../../app/providers/NotificationProvider';
 import { ErrorLine, Field, StatusBadge, cardCls, errorText, fmtTime, inputCls, useProductionRole, useSignature } from '../production/productionUi';
+import { gs1ScanKeyDown } from '../../shared/scan/gs1Scan';
 
 /**
  * Return detail (port step 7): receive items by scan; per item the receiving check (label scan with
@@ -66,7 +67,7 @@ export function ReturnDetailPage() {
       {canReceive && open && (
         <div className={`${cardCls} grid md:grid-cols-[1fr_auto] gap-2 items-end`}>
           <Field label="Scan a returned item (case, pallet or pack)">
-            <input aria-label="Returned item code" className={`${inputCls} font-mono text-xs`} value={code} onChange={(e) => setCode(e.target.value)} />
+            <input aria-label="Returned item code" className={`${inputCls} font-mono text-xs`} value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={gs1ScanKeyDown(setCode)} />
           </Field>
           <button className="btn btn-secondary" disabled={!code.trim() || busy} onClick={() => receive.mutate()}>Receive</button>
         </div>
@@ -86,7 +87,7 @@ export function ReturnDetailPage() {
               <div className="grid md:grid-cols-[1fr_90px_auto] gap-2 items-end">
                 {canReceive && <>
                   <Field label="Receiving scan (data read from the package / label)">
-                    <input aria-label={`Scan data ${i.code}`} className={`${inputCls} font-mono text-xs`} value={check[i.id]?.data || ''} onChange={(e) => set(i.id, 'data', e.target.value)} />
+                    <input aria-label={`Scan data ${i.code}`} className={`${inputCls} font-mono text-xs`} value={check[i.id]?.data || ''} onChange={(e) => set(i.id, 'data', e.target.value)} onKeyDown={gs1ScanKeyDown((v) => set(i.id, 'data', v))} />
                   </Field>
                   <Field label="Grade">
                     <select aria-label={`Grade ${i.code}`} className={inputCls} value={check[i.id]?.grade || 'A'} onChange={(e) => set(i.id, 'grade', e.target.value)}>

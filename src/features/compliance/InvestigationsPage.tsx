@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { listInvestigations, openInvestigation } from '../../api/compliance';
 import { ErrorLine, Field, StatusBadge, cardCls, errorText, fmtTime, inputCls, useProductionRole } from '../production/productionUi';
+import { gs1ScanKeyDown } from '../../shared/scan/gs1Scan';
 
 const SOURCES = ['INTERNAL', 'TRADING_PARTNER', 'FDA_NOTICE', 'RECALL', 'VERIFICATION'];
 
@@ -34,7 +35,7 @@ export function InvestigationsPage() {
             </Field>
           </div>
           <Field label="Items to put on hold (scanned codes, one per line)">
-            <textarea aria-label="Codes to hold" className="mt-1 w-full border rounded p-2 font-mono text-xs" rows={2} value={form.codes} onChange={(e) => setForm({ ...form, codes: e.target.value })} />
+            <textarea aria-label="Codes to hold" className="mt-1 w-full border rounded p-2 font-mono text-xs" rows={2} value={form.codes} onChange={(e) => setForm({ ...form, codes: e.target.value })} onKeyDown={gs1ScanKeyDown((v) => setForm((f) => ({ ...f, codes: v })))} />
           </Field>
           <button className="btn btn-primary" disabled={!form.summary.trim() || open.isPending} onClick={() => open.mutate()}>Open investigation</button>
         </div>

@@ -6,6 +6,7 @@ import {
 } from '../../api/compliance';
 import { useNotifications } from '../../app/providers/NotificationProvider';
 import { ErrorLine, Field, StatusBadge, cardCls, errorText, fmtTime, inputCls, useProductionRole, useSignature } from '../production/productionUi';
+import { gs1ScanKeyDown } from '../../shared/scan/gs1Scan';
 
 /**
  * Investigation (DSCSA §582 suspect / illegitimate product; port step 7): items on hold, QA
@@ -76,7 +77,7 @@ export function InvestigationDetailPage() {
         </tbody></table>
         {canHold && openish && (
           <div className="grid md:grid-cols-[1fr_auto] gap-2 items-end">
-            <Field label="Put more items on hold (scanned codes)"><textarea aria-label="Codes to hold" className="mt-1 w-full border rounded p-2 font-mono text-xs" rows={2} value={codes} onChange={(e) => setCodes(e.target.value)} /></Field>
+            <Field label="Put more items on hold (scanned codes)"><textarea aria-label="Codes to hold" className="mt-1 w-full border rounded p-2 font-mono text-xs" rows={2} value={codes} onChange={(e) => setCodes(e.target.value)} onKeyDown={gs1ScanKeyDown(setCodes)} /></Field>
             <button className="btn btn-secondary" disabled={!codes.trim() || busy} onClick={() => hold.mutate()}>Hold</button>
           </div>
         )}

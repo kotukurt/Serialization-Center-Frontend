@@ -6,6 +6,7 @@ import {
 } from '../../api/production';
 import { useNotifications } from '../../app/providers/NotificationProvider';
 import { ErrorLine, Field, StatusBadge, cardCls, errorText, fmtTime, inputCls, useProductionRole, useReasonPrompt, useSignature } from './productionUi';
+import { gs1ScanKeyDown } from '../../shared/scan/gs1Scan';
 
 /** Reason codes recorded on the identifier and aggregation events (free text goes to the audit trail). */
 const CLOSURE_CODES = ['END_OF_BATCH', 'END_OF_ORDER', 'LINE_CLEARANCE', 'REWORK'];
@@ -243,7 +244,7 @@ export function AggregationPanel({ workOrderId, status, market }: { workOrderId:
           {canPack && !closed && (
             <div className="grid md:grid-cols-[1fr_auto] gap-2 items-end">
               <Field label="Scanned codes (one per line)">
-                <textarea aria-label="Scanned codes" className="mt-1 w-full border rounded p-2 font-mono text-xs" rows={3} value={codes} onChange={(e) => setCodes(e.target.value)} />
+                <textarea aria-label="Scanned codes" className="mt-1 w-full border rounded p-2 font-mono text-xs" rows={3} value={codes} onChange={(e) => setCodes(e.target.value)} onKeyDown={gs1ScanKeyDown(setCodes)} />
               </Field>
               <button className="btn btn-secondary" disabled={!codes.trim() || busy} onClick={() => pack.mutate()}>Pack</button>
             </div>
