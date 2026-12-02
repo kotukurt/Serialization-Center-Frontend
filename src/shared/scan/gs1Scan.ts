@@ -16,6 +16,49 @@ type ScanField = HTMLInputElement | HTMLTextAreaElement;
  * ordinary input event. A scanner types faster than React re-renders: moving the cursor later (on
  * the next frame) let the following characters land in the wrong place, so nothing here is deferred.
  */
+const FIXED_AI: Record<string, number> = { '00': 18, '01': 14, '02': 14, '11': 6, '12': 6, '13': 6, '15': 6, '16': 6, '17': 6, '20': 2 };
+const VARIABLE_AI = new Set(['10', '21', '22', '37', '30', '240', '241', '250', '251', '400', '401', '402', '403', '410', '411', '412', '413', '414', '415', '416', '420', '421', '710', '711', '712', '713', '714']);
+
+/** The AIs of one scanned line (raw with GS / symbology prefix, or HRI "(01)…"); null when it does not parse. */
+export function scannedAIs(line: string): string[] | null {
+  let s = line.trim().replace(/^\](d2|C1|Q3|e0)/, '');
+  if (!s) return null;
+  if (s.startsWith('(')) {
+    const ais = [...s.matchAll(/\((\d{2,4})\)/g)].map((m) => m[1]);
+    return ais.length ? ais : null;
+  }
+  const ais: string[] = [];
+  while (s.length) {
+    const two = s.slice(0, 2);
+    if (FIXED_AI[two]) { ais.push(two); s = s.slice(2 + FIXED_AI[two]); }
+    else {
+      const ai = [s.slice(0, 2), s.slice(0, 3), s.slice(0, 4)].find((a) => VARIABLE_AI.has(a));
+      if (!ai) return null;
+      ais.push(ai);
+      const end = s.indexOf(GS, ai.length);
+      s = end < 0 ? '' : s.slice(end);
+    }
+    if (s.startsWith(GS)) s = s.slice(1);
+  }
+  return ais.length ? ais : null;
+}
+
+/**
+ * Splits a packing scan into the lines that identify an item (SSCC (00), or GTIN (01) + serial (21))
+ * and the lines that only carry attributes. A case label printed as two GS1-128 symbols has one with
+ * (17)(10) only; a scanner easily reads it by accident. Those lines are skipped with a notice; lines
+ * that do not parse are sent unchanged so the backend gives its own answer.
+ */
+export function splitPackScans(text: string): { codes: string[]; skipped: string[] } {
+  const codes: string[] = []; const skipped: string[] = [];
+  for (const line of text.split(/[\r\n]+/).map((x) => x.trim()).filter(Boolean)) {
+    const ais = scannedAIs(line);
+    if (ais && !ais.includes('00') && !(ais.includes('01') && ais.includes('21'))) skipped.push(line);
+    else codes.push(line);
+  }
+  return { codes, skipped };
+}
+
 export function gs1ScanKeyDown(setValue: (value: string) => void) {
   return (e: KeyboardEvent<ScanField>) => {
     if (!e.ctrlKey || e.altKey || e.metaKey) return;

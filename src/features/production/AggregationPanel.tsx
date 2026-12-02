@@ -6,7 +6,7 @@ import {
 } from '../../api/production';
 import { useNotifications } from '../../app/providers/NotificationProvider';
 import { ErrorLine, Field, StatusBadge, cardCls, errorText, fmtTime, inputCls, useProductionRole, useReasonPrompt, useSignature } from './productionUi';
-import { gs1ScanKeyDown } from '../../shared/scan/gs1Scan';
+import { gs1ScanKeyDown, splitPackScans } from '../../shared/scan/gs1Scan';
 
 /** Reason codes recorded on the identifier and aggregation events (free text goes to the audit trail). */
 const CLOSURE_CODES = ['END_OF_BATCH', 'END_OF_ORDER', 'LINE_CLEARANCE', 'REWORK'];
@@ -93,8 +93,17 @@ export function AggregationPanel({ workOrderId, status, market }: { workOrderId:
     onError: fail,
   });
   const pack = useMutation({
-    mutationFn: () => packCodes(selected as string, codes.split(/[\r\n]+/).map((s) => s.trim()).filter(Boolean)),
-    onSuccess: (r) => { setCodes(''); ok(`${r.packed.length} packed${r.alreadyPacked.length ? `, ${r.alreadyPacked.length} already in this container` : ''}`); },
+    // Lines that only carry attributes (e.g. the (17)(10) symbol of a case label) are skipped, not sent.
+    mutationFn: async () => {
+      const { codes: list, skipped } = splitPackScans(codes);
+      if (!list.length) throw new Error(`No item code to pack: ${skipped.length} line(s) carry only expiry / lot data (${skipped.join(', ')}). Scan the (00) or (01)…(21) barcode.`);
+      return { r: await packCodes(selected as string, list), skipped };
+    },
+    onSuccess: ({ r, skipped }) => {
+      setCodes('');
+      ok(`${r.packed.length} packed${r.alreadyPacked.length ? `, ${r.alreadyPacked.length} already in this container` : ''}`);
+      if (skipped.length) notify(`${skipped.length} line(s) skipped: expiry / lot data only, not an item code (${skipped.join(', ')})`, 'warning');
+    },
     onError: fail,
   });
   const close = useMutation({
